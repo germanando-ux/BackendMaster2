@@ -204,7 +204,13 @@ namespace BackendMaster2.Modules.Services
             existing.Sku = productDto.Sku;
             existing.Name = productDto.Name;
             // Generamos el embedding de la descripción usando el servicio de IA
-            existing.Embedding = await _aiService.GenerateEmbeddingAsync(productDto.Description);
+            // Solo regeneramos el embedding si cambió la descripción o aún no existe.
+            // El embedding depende únicamente de la descripción: mismo texto → mismo vector.
+            if (!string.Equals(existing.Description, productDto.Description, StringComparison.Ordinal)
+                || existing.Embedding is null)
+            {
+                existing.Embedding = await _aiService.GenerateEmbeddingAsync(productDto.Description);
+            }
             existing.Description = productDto.Description;
             existing.Price = productDto.Price;
             existing.Stock = productDto.Stock;

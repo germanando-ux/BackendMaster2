@@ -21,6 +21,11 @@ public interface ICatalogRepository
     Task CreateCategoryAsync(Category category);
     Task<Category> UpdateCategoryAsync(Category category);
     Task DeleteCategoryAsync(Guid id);
+    /// <summary>
+    /// Recupera las características obligatorias de una jerarquía de categorías
+    /// </summary>
+    /// <param name="id"></param>
+    /// <returns></returns>
     Task<IEnumerable<CategoryFeaturesDto>> GetMandatoryFeatures(Guid id);
 
     // ----- SIZE GROUPS -----

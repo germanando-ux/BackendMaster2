@@ -86,18 +86,36 @@ else
                 </tr>
             </thead>
             <tbody>
-                @foreach (var category in _categories)
+                @foreach (CategoryNode node in GetVisibleNodes())
                 {
-                    var isSelected = category.Id == _selectedCategoryId;
+                    CategoryDto category = node.Category;
+                    bool isSelected = category.Id == _selectedCategoryId;
+                    string parentPathForEdit = node.Parent != null ? GetCategoryPath(node.Parent) : string.Empty;
+
                     <tr @onclick="() => LoadFeatures(category.Id)" style="cursor: pointer; background-color: @(isSelected ? "#e3f2fd" : "")">
                         <td class="align-middle">
-                            @if (isSelected)
-                            {
-                                <i class="bi bi-chevron-right me-2"></i>
-                            }
-                            @category.Name
+                            <div class="d-flex align-items-center" style="padding-left: @(node.Level * 24)px;">
+                                @if (node.HasChildren)
+                                {
+                                    <button type="button"
+                                            class="btn btn-sm btn-link text-dark p-0 me-2"
+                                            title="@(node.IsExpanded ? "Colapsar" : "Expandir")"
+                                            @onclick="() => ToggleExpand(node)"
+                                            @onclick:stopPropagation>
+                                        <i class="bi @(node.IsExpanded ? "bi-chevron-down" : "bi-chevron-right")"></i>
+                                    </button>
+                                }
+                                else
+                                {
+                                    <span class="me-2" style="display: inline-block; width: 16px;"></span>
+                                }
+
+                                <span class="@(node.Level == 0 ? "fw-semibold" : "")">
+                                    @category.Name
+                                </span>
+                            </div>
                         </td>
-                        <td>
+                        <td class="align-middle">
                             @if (category.IsActive)
                             {
                                 <span class="badge text-bg-success">Activo</span>
@@ -109,10 +127,26 @@ else
                         </td>
                         <td class="text-center align-middle">
                             <div class="d-flex justify-content-center gap-2">
-                                <a href="/categories/edit/@category.Id" class="btn btn-sm btn-outline-primary" title="Editar categoría">
+                                @if (node.Level < 2)
+                                {
+                                    <a href="/categories/create?parentId=@category.Id&parentPath=@Uri.EscapeDataString(GetCategoryPath(node))"
+                                       class="btn btn-sm btn-outline-success"
+                                       title="Añadir subcategoría"
+                                       @onclick:stopPropagation>
+                                        <i class="bi bi-plus-lg"></i>
+                                    </a>
+                                }
+                                <a href="/categories/edit/@category.Id?parentPath=@Uri.EscapeDataString(parentPathForEdit)"
+                                   class="btn btn-sm btn-outline-primary"
+                                   title="Editar categoría"
+                                   @onclick:stopPropagation>
                                     <i class="bi bi-pencil"></i>
                                 </a>
-                                <button class="btn btn-sm btn-outline-danger" title="Eliminar categoría" @onclick="() => PrepareDeletion(category.Id, category.Name)" @onclick:stopPropagation>
+                                <button type="button"
+                                        class="btn btn-sm btn-outline-danger"
+                                        title="Eliminar categoría"
+                                        @onclick="() => PrepareDeletion(category.Id, category.Name)"
+                                        @onclick:stopPropagation>
                                     <i class="bi bi-trash"></i>
                                 </button>
                             </div>
@@ -175,6 +209,8 @@ else
     private string? _pendingSearchTerm;
     private string? _pendingStatus;
 
+    private List<CategoryNode> _rootNodes = new();
+
     protected override async Task OnInitializedAsync()
     {
         await LoadCategoryAsync();
@@ -184,7 +220,6 @@ else
     {
         bool? estadoFiltro = null;
         IsLoading = true;
-
 
         if (_pendingStatus == "Activos")
         {
@@ -204,7 +239,7 @@ else
             IsActive = estadoFiltro
         };
 
-        var result = await CategoryClient.GetAllCategoriesAsync(query);
+        ApiResult<List<CategoryDto>> result = await CategoryClient.GetAllCategoriesAsync(query);
 
         if (!result.IsSuccess)
         {
@@ -214,13 +249,21 @@ else
         }
 
         _categories = result.Data ?? new List<CategoryDto>();
-        if (_categories.Count > 0)
-        { 
-            LoadFeatures(_categories[0].Id); 
+        BuildTree(_categories);
+
+        if (_rootNodes.Count > 0)
+        {
+            LoadFeatures(_rootNodes[0].Category.Id);
         }
-        
+        else
+        {
+            _selectedCategoryId = Guid.Empty;
+            _categoryFeatures = new List<CategoryFeaturesDto>();
+        }
+
         IsLoading = false;
     }
+
     private async Task ToggleSortLocal(string columnName)
     {
         ToggleSort(columnName);
@@ -277,5 +320,105 @@ else
         _selectedCategoryId = categoryId;
         _categoryFeatures = _categories.FirstOrDefault(c => c.Id == categoryId)?.CategoryFeatures?.ToList() ?? new List<CategoryFeaturesDto>();
         StateHasChanged();
+    }
+
+    //ZONA NODOS JERARQUICOS
+
+    private class CategoryNode
+    {
+        public CategoryDto Category { get; set; } = null!;
+        public int Level { get; set; }
+        public bool IsExpanded { get; set; } = true;
+        public List<CategoryNode> Children { get; set; } = new();
+        public bool HasChildren => Children.Count > 0;
+        public CategoryNode? Parent { get; set; }
+    }
+
+    /// <summary>
+    /// Construye un árbol de categorías a partir de una lista plana.
+    /// </summary>
+    /// <param name="flatCategories"></param>
+    private void BuildTree(List<CategoryDto> flatCategories)
+    {
+        Dictionary<Guid, CategoryNode> nodeMap = flatCategories.ToDictionary(
+            c => c.Id,
+            c => new CategoryNode { Category = c }
+        );
+
+      
+
+        List<CategoryNode> roots = new();
+
+        foreach (CategoryDto dto in flatCategories)
+        {
+            CategoryNode currentNode = nodeMap[dto.Id];
+
+            //Construimos las relaciones padre e hijos
+            if (dto.ParentId.HasValue && nodeMap.TryGetValue(dto.ParentId.Value, out CategoryNode? parentNode))
+            {
+                currentNode.Parent = parentNode;
+                parentNode.Children.Add(currentNode);
+            }
+            else
+            {
+                roots.Add(currentNode);
+            }
+        }
+
+        AssignLevels(roots, 0);
+        _rootNodes = roots;
+    }
+
+    private void AssignLevels(List<CategoryNode> nodes, int currentLevel)
+    {
+        foreach (CategoryNode node in nodes)
+        {
+            node.Level = currentLevel;
+            if (node.HasChildren)
+            {
+                AssignLevels(node.Children, currentLevel + 1);
+            }
+        }
+    }
+
+    private void ToggleExpand(CategoryNode node)
+    {
+        node.IsExpanded = !node.IsExpanded;
+    }
+
+    private List<CategoryNode> GetVisibleNodes()
+    {
+        List<CategoryNode> visibleNodes = new List<CategoryNode>();
+        AddVisibleNodesRecursive(_rootNodes, visibleNodes);
+        return visibleNodes;
+    }
+
+    private void AddVisibleNodesRecursive(List<CategoryNode> nodes, List<CategoryNode> result)
+    {
+        foreach (CategoryNode node in nodes)
+        {
+            result.Add(node);
+
+            if (node.HasChildren && node.IsExpanded)
+            {
+                AddVisibleNodesRecursive(node.Children, result);
+            }
+        }
+    }
+
+    // Helper para obtener "Raíz > Padre" del nodo en el que pulsamos '+':
+    private string GetCategoryPath(CategoryNode node)
+    {
+        List<string> segments = new List<string>();
+        CategoryNode? current = node;
+
+        while (current != null)
+        {
+            segments.Add(current.Category.Name);
+            current = current.Parent;
+        }
+
+        segments.Reverse();
+        return string.Join(" > ", segments);
     }
 }

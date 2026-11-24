@@ -20,6 +20,27 @@ else
     <EditForm Model="categoryDto" OnValidSubmit="HandleSubmit">
         <DataAnnotationsValidator />
         <div class="col-md-8 mb-3">
+            @* Ruta jerárquica informativa (no editable) *@
+            <div class="col-md-8 mb-3">
+                <label class="form-label  small text-muted">
+                    <i class=" me-1"></i>Categorías superiores
+                </label>
+                <div class="p-2 px-3 rounded bg-light border d-flex align-items-center justify-content-between">
+                    @if (!string.IsNullOrWhiteSpace(ParentPath))
+                    {
+                        <span class="text-muted">
+                            <i class="bi bi-folder2-open text-primary me-2"></i>@ParentPath
+                        </span>
+                    }
+                    else
+                    {
+                        <span class="text-muted fst-italic">
+                            <i class="bi bi-house-door me-2"></i>Categoría raíz (sin padre)
+                        </span>
+                    }
+                    
+                </div>
+            </div>
             <label class="form-label">Nombre</label>
             <input type="text" class="form-control border-primary" @bind="categoryDto.Name" />
             <ValidationMessage For="@(() => categoryDto.Name)" class="text-danger small" />
@@ -108,7 +129,12 @@ else
 
 
 @code {
-        // 2. El objeto que va a "viajar" al backend.
+   
+    [SupplyParameterFromQuery(Name = "parentId")]
+    public Guid? ParentId { get; set; }
+    [SupplyParameterFromQuery(Name = "parentPath")]
+    public string? ParentPath { get; set; }
+
     private CategoryDto categoryDto = new();
     private List<CategoryDto> availableCategory = new();
     private List<FeatureDto> allFeatures = new();    
@@ -131,6 +157,7 @@ else
         }
         else
         {
+            categoryDto.ParentId = ParentId;
             result = await CategoryClient.CreateCategoryAsync(categoryDto);
         }
 
@@ -148,10 +175,10 @@ else
     }
     protected override async Task OnInitializedAsync()
     {
-        var categoryResult = await CategoryClient.GetAllCategoriesAsync();
-        if (categoryResult.IsSuccess)
-        {
-            availableCategory = categoryResult.Data ?? new();
+        // var categoryResult = await CategoryClient.GetAllCategoriesAsync();
+        // if (categoryResult.IsSuccess)
+        // {
+        //     availableCategory = categoryResult.Data ?? new();
 
             // Cargar todas las características disponibles para la búsqueda y selección
             var featureResult = await FeatureClient.GetAllFeaturesAsync();
@@ -159,7 +186,7 @@ else
             {
                 allFeatures = featureResult.Data ?? new();
             }
-        }
+        // }
 
         if (IsEdit)
         {

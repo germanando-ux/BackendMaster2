@@ -152,21 +152,64 @@ public class CatalogRepository : ICatalogRepository
         return category;
     }
 
+    /// <summary>
+    /// Recupera las características obligatorias de una jerarquía de categorías
+    /// </summary>
+    /// <param name="id"></param>
+    /// <returns></returns>
     public async Task<IEnumerable<CategoryFeaturesDto>> GetMandatoryFeatures(Guid id)
     {
+        var categoriesHierarchy = await GetCategoryHierarchyAsync(id);
+        var categoryIds = categoriesHierarchy.Select(c => c.Id).ToList();
+
         return await _context.CategoryFeatures
-            .Include(cf => cf.Feature)
-            .Where(cf => cf.CategoryId == id && cf.IsRequired)
-            .Select(cf => new CategoryFeaturesDto
-            {
-                FeatureId = cf.FeatureId,
-                FeatureName = cf.Feature.Name,
-                IsRequired = cf.IsRequired
-            })
-            .ToListAsync();
+        .Where(cf => categoryIds.Contains(cf.CategoryId) && cf.IsRequired)
+        .GroupBy(cf => new
+        {
+            cf.FeatureId,
+            FeatureName = cf.Feature.Name,
+            cf.IsRequired
+        })
+        .Select(g => new CategoryFeaturesDto
+        {
+            FeatureId = g.Key.FeatureId,
+            FeatureName = g.Key.FeatureName,
+            IsRequired = g.Key.IsRequired
+        })
+        .ToListAsync();
+
     }
 
- 
+
+    /// <summary>
+    /// Obtiene las categorías padre por medio de la navegación de category y las convierte en una lista
+    /// </summary>
+    /// <param name="categoryId"></param>
+    /// <returns></returns>
+    private async Task<List<Category>> GetCategoryHierarchyAsync(Guid categoryId)
+    {
+        // Una sola consulta con 2 LEFT JOINs para traer categoría, padre y abuelo
+        var category = await _context.Categories
+            .Include(c => c.Parent)
+                .ThenInclude(p => p.Parent)
+            .FirstOrDefaultAsync(c => c.Id == categoryId);
+
+        if (category == null) return new List<Category>();
+
+        var hierarchy = new List<Category> { category };
+
+        if (category.Parent != null)
+        {
+            hierarchy.Add(category.Parent);
+            if (category.Parent.Parent != null)
+            {
+                hierarchy.Add(category.Parent.Parent);
+            }
+        }
+
+        return hierarchy;
+    }
+
 
     // ----- SIZE GROUPS -----
 

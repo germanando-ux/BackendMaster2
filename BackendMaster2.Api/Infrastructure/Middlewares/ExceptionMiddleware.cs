@@ -148,7 +148,7 @@ public class ExceptionMiddleware
                 // Violación de integridad referencial: el recurso está en uso
                 problem.Status = (int)HttpStatusCode.Conflict;
                 problem.Title = "No se puede eliminar el recurso";
-                problem.Detail = "El recurso está asociado a otros registros y no puede ser eliminado. Desasócialo primero o márcalo como inactivo.";
+                problem.Detail = "El recurso está asociado a otros registros y no puede ser eliminado. Desasócielo primero o márquelo como inactivo.";
                 problem.Type = "https://httpstatuses.com/409";
                 problem.OwnError = false;  // Es un error de infraestructura (BD), no de lógica de negocio
                 problem.IsBdError = true;

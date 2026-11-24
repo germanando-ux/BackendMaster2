@@ -8,7 +8,13 @@ namespace BackendMaster2.Modules.Interfaces;
 
 public interface IAiService
 {
-    //Enriquece la descripción de un producto a partir de un prompt y devuelve el texto enriquecido
+    
+    /// <summary>
+    /// Enriquece la descripción de un producto a partir de un prompt y devuelve el texto enriquecido
+    /// </summary>
+    /// <param name="prompt"></param>
+    /// <param name="cancellationToken"></param>
+    /// <returns></returns>
     Task<string> GenerateTextAsync(string prompt, CancellationToken cancellationToken = default);
     /// <summary>
     /// Método para generar Embeddings a partir de un texto. LLamanado a la API de Google Gemini para generar el embedding y devolverlo como un Vector compatible con pgvector.
