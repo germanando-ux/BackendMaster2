@@ -18,6 +18,7 @@
 @inject IDataSourceClient DataSourceClient
 @inject IMarketplaceClient MarketplaceClient
 @inject IFeatureClient FeatureClient
+@inject ICategoryTreeService CategoryTreeService
 
 @inherits FormBaseComponent //hereda de FormBaseComponent para manejar errores y variables de estado
 
@@ -147,28 +148,47 @@ else
                     @* CATEGORÍAS *@
                     <!-- Columna 2: Categorías -->
                     <div class="col-md-6 mb-4">
-                        <label class="form-label fw-semibold fs-5"><i class="bi bi-folder me-2"></i>Categorías</label>                        
-                        <select class="form-select" value="@SelectedCategoryId" @onchange="OnCategoryChanging">
-                                <option value="">Seleccione categoría</option>
-                                 @foreach (var category in availableCategories)
+                        @* Nivel 1: siempre visible *@
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold fs-5"><i class="bi bi-folder me-2"></i>Nivel 1 Seleccione Categoría principal</label>                        
+                            <select class="form-select" value="@SelectedCategoryId" @onchange="OnCategoryLevel1Changed">
+                                <option value="">Seleccione categoría</option>                                                            
+                                @foreach (var node in level1CategoriesNodes)
                                 {
-                                    <option value="@category.Id">@category.Name</option>
+                                    <option value="@node.Category.Id">@node.Category.Name</option>
                                 }
-                            </select>
-                        @* <div class="list-group">
-                            @foreach (var category in availableCategories)
-                            {
-                                var seleccionado = productDto.CategoryIds.Contains(category.Id);
-                                <label class="list-group-item d-flex gap-2 align-items-center" style="cursor: @(IsReadOnly ? "default" : "pointer");">
-                                    <input class="form-check-input flex-shrink-0" type="checkbox"
-                                           checked="@seleccionado"
-                                           disabled="@IsReadOnly"
-                                           @onchange="() => ToggleCategory(category.Id)" />
-                                    <span>@category.Name</span>
-                                </label>
-                            }
-                        </div> *@
+                             </select>
+                        </div>
+                        @* Nivel 2: visible solo si Nivel 1 tiene hijos *@
+                        @if (level2CategoriesNodes.Count > 0)
+                        {
+                            <div class="mb-3">
+                                <label class="form-label fw-semibold fs-5"><i class="bi bi-folder me-2"></i>Nivel 2 Seleccione Subcategoría (opcional)</label>
+                                <select class="form-select" value="@SelectedCategoryId" @onchange="OnCategoryLevel2Changed">
+                                    <option value="">Seleccione Subcategoría</option>
+                                    @foreach (var node in level2CategoriesNodes)
+                                    {
+                                        <option value="@node.Category.Id">@node.Category.Name</option>
+                                    }
+                                </select>
+                            </div>
+                        }
+                        @* Nivel 3: visible solo si Nivel 2 tiene hijos *@
+                        @if (level3CategoriesNodes.Count > 0)
+                        {
+                            <div class="mb-3">
+                                <label class="form-label fw-semibold fs-5"><i class="bi bi-folder me-2"></i>>Nivel 3 Seleccione Especialidad (opcional)</label>
+                                <select class="form-select" value="@SelectedCategoryId" @onchange="OnCategoryLevel3Changed">
+                                    <option value="">Seleccione especialidad</option>
+                                    @foreach (var node in level3CategoriesNodes)
+                                    {
+                                        <option value="@node.Category.Id">@node.Category.Name</option>
+                                    }
+                                </select>
+                            </div>
+                        }
                     </div>
+                               
                 </div>
             </div>
 
@@ -542,6 +562,16 @@ else
     private List<FeatureDto> availableFeatures = new();
     private List<FeatureDto> filteredFeatures => availableFeatures.Where(mp => mp.Name.Contains(_filtroFeatures, StringComparison.OrdinalIgnoreCase)).ToList();
 
+    private List<CategoryNode> level1CategoriesNodes = new();
+    private List<CategoryNode> level2CategoriesNodes = new();
+    private List<CategoryNode> level3CategoriesNodes = new();
+
+    private Guid? selectedCategoryLevel1Id;
+    private Guid? selectedCategoryLevel2Id;
+    private Guid? selectedCategoryLevel3Id;
+    // Propiedad calculada que devuelve la categoría seleccionada efectiva, priorizando el nivel 3 sobre el 2 y el 1.
+    private Guid? EffectiveSelectedCategoryId => selectedCategoryLevel3Id ?? selectedCategoryLevel2Id ?? selectedCategoryLevel1Id;
+
     private string AiDescription = string.Empty;
 
     private bool showCategoryChangeModal = false;
@@ -640,6 +670,9 @@ else
         if (categoriesResult.IsSuccess)
         {
             availableCategories = categoriesResult.Data ?? new();
+            level1CategoriesNodes = CategoryTreeService.BuildTree(availableCategories);       
+            SyncCascadeFromCategoryId(productDto.CategoryIds?.FirstOrDefault() ?? Guid.Empty);
+            // rootCategoriesNodes.Select<CategoryNode, CategoryDto>(node => node.Category).ToList();
         }
 
 
@@ -697,6 +730,11 @@ else
             IsSaving = true;
 
             ApiResult<ProductDto> result;
+            productDto.CategoryIds.Clear();
+            if (EffectiveSelectedCategoryId.HasValue)
+            {
+                productDto.CategoryIds.Add(EffectiveSelectedCategoryId.Value);
+            }
 
             // Decidimos si crear o actualizar según si tenemos un Id
             if (IsEdit)
@@ -921,73 +959,232 @@ else
         }
     }
 
-    private async Task OnCategoryChanging(ChangeEventArgs e)
+
+    // EVENTOS DE SELECT DE CATEGORÍA
+    private async Task OnCategoryLevel1Changed(ChangeEventArgs e)
     {
-        if (e.Value == null)
+        string? rawValue = e.Value?.ToString();
+        selectedCategoryLevel1Id = Guid.TryParse(rawValue, out Guid parsedId) ? parsedId : null;
+
+        // Al cambiar Nivel 1, siempre reseteamos Nivel 2 y Nivel 3
+        selectedCategoryLevel2Id = null;
+        selectedCategoryLevel3Id = null;
+        level2CategoriesNodes.Clear();
+        level3CategoriesNodes.Clear();
+
+        if (selectedCategoryLevel1Id.HasValue)
+        {
+            CategoryNode? selectedNode = level1CategoriesNodes.FirstOrDefault(n => n.Category.Id == selectedCategoryLevel1Id.Value);
+
+            if (selectedNode != null && selectedNode.HasChildren)
+            {
+                level2CategoriesNodes = selectedNode.Children.ToList();
+            }
+        }
+
+        // if (e.Value == null)
+        // {
+        //     return;
+        // }
+
+        // var newCategoryId = Guid.Parse(e.Value.ToString());
+
+        // // Si es la misma categoría, no hacemos nada
+        // if (newCategoryId == SelectedCategoryId)
+        // {
+        //     return;
+        // }
+
+        // // Guardamos el nuevo valor en la variable temporal
+        // _pendingCategoryId = newCategoryId;
+
+        // // Si ya hay características cargadas, mostramos el modal
+        // if (productDto.ProductFeatures != null && productDto.ProductFeatures.Any())
+        // {
+        //     showCategoryChangeModal = true;
+        // }
+        // else
+        // {
+        //     // Si no hay características, aplicamos el cambio directamente
+        //     await ConfirmCategoryChangeAsync();
+        // }
+    }
+
+    private async Task OnCategoryLevel2Changed(ChangeEventArgs e)
+    {
+        string? rawValue = e.Value?.ToString();
+        selectedCategoryLevel2Id = Guid.TryParse(rawValue, out Guid parsedId) ? parsedId : null;
+
+        // Al cambiar Nivel 2, siempre reseteamos Nivel 3
+        selectedCategoryLevel3Id = null;
+        level3CategoriesNodes.Clear();
+
+        if (selectedCategoryLevel2Id.HasValue)
+        {
+            CategoryNode? selectedNode = level2CategoriesNodes.FirstOrDefault(n => n.Category.Id == selectedCategoryLevel2Id.Value);
+
+            if (selectedNode != null && selectedNode.HasChildren)
+            {
+                level3CategoriesNodes = selectedNode.Children.ToList();
+            }
+        }
+    }
+    private async Task OnCategoryLevel3Changed(ChangeEventArgs e)
+    {
+        Guid? previousCategoryId = EffectiveSelectedCategoryId;
+        string? rawValue = e.Value?.ToString();
+        selectedCategoryLevel3Id = Guid.TryParse(rawValue, out Guid parsedId) ? parsedId : null;
+
+        await HandleEffectiveCategoryChangedAsync(previousCategoryId);
+    }
+
+    /// <summary>
+    /// Evalúa si ha cambiado la categoría efectiva seleccionada en el selector en cascada
+    /// (permitiendo asignar el producto a Nivel 1, Nivel 2 o Nivel 3) y gestiona si se
+    /// muestra el modal de confirmación o se aplica el cambio de categoría directamente.
+    /// </summary>
+    /// <param name="previousCategoryId">Identificador de la categoría efectiva antes del cambio.</param>
+    private async Task HandleEffectiveCategoryChangedAsync(Guid? previousCategoryId)
+    {
+        Guid? newCategoryId = EffectiveSelectedCategoryId;
+
+        if (newCategoryId == previousCategoryId)
         {
             return;
         }
 
-        var newCategoryId = Guid.Parse(e.Value.ToString());
-
-        // Si es la misma categoría, no hacemos nada
-        if (newCategoryId == SelectedCategoryId)
-        {
-            return;
-        }
-
-        // Guardamos el nuevo valor en la variable temporal
         _pendingCategoryId = newCategoryId;
 
-        // Si ya hay características cargadas, mostramos el modal
         if (productDto.ProductFeatures != null && productDto.ProductFeatures.Any())
         {
             showCategoryChangeModal = true;
         }
         else
         {
-            // Si no hay características, aplicamos el cambio directamente
             await ConfirmCategoryChangeAsync();
         }
     }
 
-    private async Task ConfirmCategoryChangeAsync()
+    /// <summary>
+    /// Sincroniza la selección de los combos en cascada (Nivel 1, 2 y 3) a partir de una categoría
+    /// ya asignada al producto en modo edición, respetando la asignación a cualquier nivel.
+    /// </summary>
+    /// <param name="categoryId">Identificador de la categoría asignada al producto.</param>
+    private void SyncCascadeFromCategoryId(Guid? categoryId)
     {
+        selectedCategoryLevel1Id = null;
+        selectedCategoryLevel2Id = null;
+        selectedCategoryLevel3Id = null;
+        level2CategoriesNodes.Clear();
+        level3CategoriesNodes.Clear();
 
-        showCategoryChangeModal = false;
-
-        if (!_pendingCategoryId.HasValue)
+        if (!categoryId.HasValue)
         {
             return;
         }
-        // 1. Actualizar la categoría (esto dispara el 'set' de tu propiedad puente)
-        SelectedCategoryId = _pendingCategoryId;
 
-        // 2. Limpiar las características que había antes
-        productDto.ProductFeatures?.Clear();
-
-        // 3. Llamar al backend para traer las nuevas obligatorias
-        var result = await CategoryClient.GetMandatoryFeaturesAsync(_pendingCategoryId.Value);
-
-        if (result.IsSuccess && result.Data != null)
+        CategoryNode? targetNode = FindNodeByCategoryId(level1CategoriesNodes, categoryId.Value);
+        if (targetNode == null)
         {
-            foreach (var mandatoryFeature in result.Data)
-            {
-                // Buscamos el DataType en nuestra lista en memoria para que el formulario sepa qué control pintar
-                var featureInfo = availableFeatures.FirstOrDefault(f => f.Id == mandatoryFeature.FeatureId);
+            return;
+        }
 
-                productDto.ProductFeatures.Add(new ProductFeatureDto
-                {
-                    FeatureId = mandatoryFeature.FeatureId,
-                    FeatureName = mandatoryFeature.FeatureName,
-                    DataType = featureInfo?.DataType ?? FeatureDataType.Text, 
-                    Value = null,
-                    FeatureOptionId = null
-                });
+        if (targetNode.Parent == null)
+        {
+            // La categoría asignada es de Nivel 1
+            selectedCategoryLevel1Id = targetNode.Category.Id;
+            if (targetNode.HasChildren)
+            {
+                level2CategoriesNodes = targetNode.Children.ToList();
+            }
+        }
+        else if (targetNode.Parent.Parent == null)
+        {
+            // La categoría asignada es de Nivel 2
+            CategoryNode level1Node = targetNode.Parent;
+            selectedCategoryLevel1Id = level1Node.Category.Id;
+            level2CategoriesNodes = level1Node.Children.ToList();
+
+            selectedCategoryLevel2Id = targetNode.Category.Id;
+            if (targetNode.HasChildren)
+            {
+                level3CategoriesNodes = targetNode.Children.ToList();
+            }
+        }
+        else
+        {
+            // La categoría asignada es de Nivel 3
+            CategoryNode level2Node = targetNode.Parent;
+            CategoryNode level1Node = level2Node.Parent;
+
+            selectedCategoryLevel1Id = level1Node.Category.Id;
+            level2CategoriesNodes = level1Node.Children.ToList();
+
+            selectedCategoryLevel2Id = level2Node.Category.Id;
+            level3CategoriesNodes = level2Node.Children.ToList();
+
+            selectedCategoryLevel3Id = targetNode.Category.Id;
+        }
+    }
+
+    private CategoryNode? FindNodeByCategoryId(List<CategoryNode> nodes, Guid categoryId)
+    {
+        foreach (CategoryNode node in nodes)
+        {
+            if (node.Category.Id == categoryId)
+            {
+                return node;
+            }
+
+            CategoryNode? childMatch = FindNodeByCategoryId(node.Children, categoryId);
+            if (childMatch != null)
+            {
+                return childMatch;
             }
         }
 
+        return null;
+    }
+
+    private async Task ConfirmCategoryChangeAsync()
+    {
+        showCategoryChangeModal = false;
+
+        Guid? newCategoryId = _pendingCategoryId;
         _pendingCategoryId = null;
+
+        productDto.CategoryIds.Clear();
+        if (newCategoryId.HasValue)
+        {
+            productDto.CategoryIds.Add(newCategoryId.Value);
+        }
+
+        productDto.ProductFeatures = new List<ProductFeatureDto>();
+
+        if (newCategoryId.HasValue)
+        {
+            ApiResult<List<CategoryFeaturesDto>> mandatoryResult =
+                await CategoryClient.GetMandatoryFeaturesAsync(newCategoryId.Value);
+
+            if (mandatoryResult.IsSuccess && mandatoryResult.Data != null)
+            {
+                foreach (CategoryFeaturesDto mandatory in mandatoryResult.Data)
+                {
+                    if (mandatory.IsRequired)
+                    {
+                        FeatureDto? featureInfo = availableFeatures
+                            .FirstOrDefault(f => f.Id == mandatory.FeatureId);
+
+                        productDto.ProductFeatures.Add(new ProductFeatureDto
+                        {
+                            FeatureId = mandatory.FeatureId,
+                            FeatureName = featureInfo?.Name ?? mandatory.FeatureName,
+                            DataType = featureInfo?.DataType ?? FeatureDataType.Text
+                        });
+                    }
+                }
+            }
+        }
     }
     private void CancelCategoryChange()
     {

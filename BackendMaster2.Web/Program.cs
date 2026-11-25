@@ -50,6 +50,8 @@ namespace BackendMaster2.Web
             builder.Services.AddScoped<ICategoryClient, CategoryClient>();
             //Cliente features
             builder.Services.AddScoped<IFeatureClient, FeatureClient>();
+            //Category Tree sercvice
+            builder.Services.AddScoped<ICategoryTreeService, CategoryTreeService>();
 
 
             //mesajes de error con toast
