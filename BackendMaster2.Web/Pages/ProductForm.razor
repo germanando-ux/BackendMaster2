@@ -151,7 +151,7 @@ else
                         @* Nivel 1: siempre visible *@
                         <div class="mb-3">
                             <label class="form-label fw-semibold fs-5"><i class="bi bi-folder me-2"></i>Nivel 1 Seleccione Categoría principal</label>                        
-                            <select class="form-select" value="@SelectedCategoryId" @onchange="OnCategoryLevel1Changed">
+                            <select class="form-select" value="@selectedCategoryLevel1Id" @onchange="OnCategoryLevel1Changed">
                                 <option value="">Seleccione categoría</option>                                                            
                                 @foreach (var node in level1CategoriesNodes)
                                 {
@@ -164,7 +164,7 @@ else
                         {
                             <div class="mb-3">
                                 <label class="form-label fw-semibold fs-5"><i class="bi bi-folder me-2"></i>Nivel 2 Seleccione Subcategoría (opcional)</label>
-                                <select class="form-select" value="@SelectedCategoryId" @onchange="OnCategoryLevel2Changed">
+                                <select class="form-select" value="@selectedCategoryLevel2Id" @onchange="OnCategoryLevel2Changed">
                                     <option value="">Seleccione Subcategoría</option>
                                     @foreach (var node in level2CategoriesNodes)
                                     {
@@ -177,8 +177,8 @@ else
                         @if (level3CategoriesNodes.Count > 0)
                         {
                             <div class="mb-3">
-                                <label class="form-label fw-semibold fs-5"><i class="bi bi-folder me-2"></i>>Nivel 3 Seleccione Especialidad (opcional)</label>
-                                <select class="form-select" value="@SelectedCategoryId" @onchange="OnCategoryLevel3Changed">
+                                <label class="form-label fw-semibold fs-5"><i class="bi bi-folder me-2"></i>Nivel 3 Seleccione Especialidad (opcional)</label>
+                                <select class="form-select" value="@selectedCategoryLevel3Id" @onchange="OnCategoryLevel3Changed">
                                     <option value="">Seleccione especialidad</option>
                                     @foreach (var node in level3CategoriesNodes)
                                     {
@@ -562,6 +562,7 @@ else
     private List<FeatureDto> availableFeatures = new();
     private List<FeatureDto> filteredFeatures => availableFeatures.Where(mp => mp.Name.Contains(_filtroFeatures, StringComparison.OrdinalIgnoreCase)).ToList();
 
+    //Listas donde se cargan los nodos de categoría según la seleccionada en el nivel superior
     private List<CategoryNode> level1CategoriesNodes = new();
     private List<CategoryNode> level2CategoriesNodes = new();
     private List<CategoryNode> level3CategoriesNodes = new();
@@ -1068,6 +1069,8 @@ else
     /// <summary>
     /// Sincroniza la selección de los combos en cascada (Nivel 1, 2 y 3) a partir de una categoría
     /// ya asignada al producto en modo edición, respetando la asignación a cualquier nivel.
+    /// Asigna según la categoría del producto si esta esta en el nivel 123 (selectedCategoryLevelXId)
+    /// Y que nodos debe haber cargados en los combos para esa categoría (levelXCategoriesNodes)
     /// </summary>
     /// <param name="categoryId">Identificador de la categoría asignada al producto.</param>
     private void SyncCascadeFromCategoryId(Guid? categoryId)
@@ -1127,6 +1130,12 @@ else
         }
     }
 
+    /// <summary>
+    /// Una búsqueda recursiva dentro de los nodos hasta encontrar el nodo la categoría a la que está asignado el producto
+    /// </summary>
+    /// <param name="nodes"></param>
+    /// <param name="categoryId"></param>
+    /// <returns></returns>
     private CategoryNode? FindNodeByCategoryId(List<CategoryNode> nodes, Guid categoryId)
     {
         foreach (CategoryNode node in nodes)

@@ -15,6 +15,7 @@ public class CatalogService : ICatalogService
     private readonly IMapper _mapper;
     private readonly IAiService _aiService;
     private readonly ICacheService _cacheService;
+    private const int MaxCategoryDepth = 3; // Profundidad máxima del árbol de categorías
 
 
     public CatalogService( ICatalogRepository CatalogRepository, IMapper mapper, IAiService aiService, ICacheService cacheService)
@@ -122,6 +123,30 @@ public class CatalogService : ICatalogService
 
     public async Task<CategoryDto> CreateCategoryAsync(CategoryDto categoryDto)
     {
+
+        // REGLA DE NEGOCIO: el árbol tiene como máximo 3 niveles (raíz → familia → hoja).
+        // Solo se valida en el alta: UpdateCategoryAsync no toca ParentId, así que
+        // la profundidad no puede crecer al editar.
+        if (categoryDto.ParentId.HasValue)
+        {
+            List<Category> jerarquiaPadre = await _catalogRepository
+                .GetCategoryHierarchyAsync(categoryDto.ParentId.Value);
+
+            if (jerarquiaPadre.Count == 0)
+            {
+                throw new BusinessRuleException(
+                    $"La categoría padre indicada no existe (id {categoryDto.ParentId.Value}).");
+            }
+
+            if (jerarquiaPadre.Count >= MaxCategoryDepth)
+            {
+                Category padre = jerarquiaPadre[0];
+                throw new BusinessRuleException(
+                    $"No se puede crear '{categoryDto.Name}' bajo '{padre.Name}': " +
+                    $"el padre ya está en el nivel {jerarquiaPadre.Count} y la profundidad máxima es {MaxCategoryDepth}.");
+            }
+        }
+
         Category newCategory = _mapper.Map<Category>(categoryDto);
         // Nota: Las categorías no llevan embedding, es un maestro de clasificación simple.
 

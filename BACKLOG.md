@@ -22,21 +22,6 @@ El desarrollo se ejecutará estrictamente en este orden, con estrategia **in cre
 
 ---
 
-## 📐 Principios Arquitectónicos (Instrucciones Permanentes)
-
-1. **Api es delgada**: solo HTTP, JWT y delega.
-2. **Modules contiene**: lógica, DTOs, interfaces y config externa (QwenSettings, AiService).
-3. **Excepción de seguridad transversal**: `JwtSettings` y `AuthService` van en Api (`Infrastructure/Settings` y `Infrastructure/Services`).
-   ⚠️ **Consecuencia asumida y documentada**: `AuthService` inyecta `IUserRepository` (Modules.Auth) y devuelve entidades `User`. Es la única excepción a "Api no habla con persistencia". Deuda registrada en "🏛️ Arquitectura y Evolución".
-4. **Web es independiente**: no comparte código ni referencias con Api/Modules (DTOs espejo manual).
-5. **Mapeo híbrido**: AutoMapper SOLO para mapeos planos (1 a 1). Los mapeos complejos con lógica condicional o proyecciones de EF Core se hacen a mano en services/repositories.
-6. **Defensa en profundidad**: validación de negocio en backend (BusinessRuleException → 400). Frontend solo UX.
-7. **Encapsulamiento entre módulos**: los services inyectan otros services (nunca repositorios de otros módulos).
-8. **Documentación**: siempre en formato Markdown (.md).
-9. **Tipado explícito**: evitar el uso de `var` en C#. El tipo se declara siempre.
-
----
-
 ## 🧠 Decisiones Arquitectónicas Tomadas
 
 ### Stack de IA partido
@@ -69,15 +54,58 @@ El `ParentId` solo se asigna en el alta, vía QueryString (`parentId` + `parentP
 ### UI de árbol en Web (`Categories.razor`)
 ViewModel propio `CategoryNode` con `Level`, `IsExpanded`, `HasChildren` y `Children`. Tabla única que renderiza solo los nodos visibles ya aplanados, con sangrado por CSS (`padding-left`). En búsquedas filtradas, los nodos huérfanos (sin su padre en el resultado) se muestran en nivel 0 para no perder contexto.
 
+### Contrato del mensaje de importación (RabbitMQ) — 24/11/2026 (actualizado 10/12/2026)
+Viajan **DTOs ya parseados** (`ProductExcelRowDto` dentro de `ProductExcelImportMessageDto` en `BackendMaster2.Modules.Dtos`, incluyendo `ImportId`, `SRConnectionId`, `FileName`, `RequestedAtUtc` y `Rows`). **Claim-check con MinIO queda como evolución** cuando exista storage real.
+
+### Broker y worker dockerizados — 24/11/2026
+RabbitMQ (con management UI) y el worker viven como contenedores en `compose.yaml`. El worker es un **proyecto independiente**, no un BackgroundService dentro de Api. Escalado con `docker compose up --scale`.
+
+### Seed de enriquecimiento como endpoint separado — 24/11/2026
+`SeedEnrichController` (`POST /api/seed/enrich-catalog`) convive con el `SeedController` original sin tocarlo. Idempotente por `Nombre + ParentId`; protege los SKU medidos a mano; **no toca `Description`** (cero coste de IA en el enriquecimiento).
+
+### Granularidad del mensaje (RabbitMQ) — 26/11/2026
+**Un Excel = un mensaje (por fichero).** Se descarta "por fila" para evitar el contador de lote (lógica pura que no aporta ni aprendizaje ni demostración). El paralelismo se demuestra cargando varios ficheros a la vez.
+**Consecuencia asumida**: si el worker cae a mitad, se reentrega el fichero entero; el índice único de SKU lo hace seguro (el duplicado se detecta con `DuplicateResourceException` y se salta).
+
+### Topología RabbitMQ — 26/11/2026
+Exchange por defecto → `excel_import_queue` (durable, mensajes persistentes) → worker. **Tres colas**:
+- `excel_import_queue`: trabajo; su desvío (DLX) apunta a fallidos.
+- `excel_import_retry`: sala de espera, caduca a los **15 s** (TTL); su desvío apunta de vuelta a trabajo.
+- `excel_import_dlq`: fallidos, quietos para inspección manual.
+
+**Política**: un reintento con espera de 15 s; al segundo fallo, a fallidos. El "un reintento" sale del indicador de reentrega de RabbitMQ (sin contadores ni infraestructura extra). RabbitMQ no tiene "espera" nativa: se logra con la cola de espera que caduca y reenvía.
+
+### Proyecto Worker — Modelo A — 26/11/2026
+**`BackendMaster2.WorkerImportExcel`** (nombre específico: habrá también un `WorkerDummie`).
+- **Modelo A**: referencia `Modules` + `Shared` y llama a `IProductService` directamente. La validación de negocio (herencia de obligatorias, `Clear()+Add()`, regeneración condicional) vive en `ProductService`, así que se aplica igual sin pasar por HTTP/JWT.
+- **Dirección de dependencias**: Worker → Modules → Shared. El worker **no referencia Api**.
+- **Plantilla Worker SDK**: es una app de consola con el *host genérico* ya montado (DI, configuración, logging, apagado limpio, `BackgroundService`). Se necesita porque el worker inyecta `IProductService`.
+- **Propio `Program.cs`** (composition root). El registro de DI se duplica con Api → se extraerá un `AddModulesServices()` a Modules para que ambos lo llamen *(a decidir cuando toque)*.
+- **Otra solución**: solo sería viable con Modelo B (cliente HTTP + DTOs espejo). Con Modelo A, misma solución por comodidad.
+
+### Servicio genérico de RabbitMQ (`IRabbitMqService` / `RabbitMQService`) — 10/12/2026
+Para evitar atomizar el proyecto con publicadores separados por cola/caso de uso, las llamadas a RabbitMQ se centralizan en `IRabbitMqService` / `RabbitMQService` (`BackendMaster2.Modules`), concentrando ahí el envío de importación de Excel (`ImportExcelQueueAsync`) y, más adelante, las llamadas asociadas al *worker dummy*.
+
+### Paralelización — 26/11/2026
+**No está en el código, está en cuántas instancias se ejecutan.** `docker compose up --scale worker-import-excel=N`.
+- **prefetch = 1** (con un Excel por mensaje, evita que un worker acapare varios ficheros y los procese de uno en uno mientras otros están libres).
+- Para escalar, el servicio no puede tener `container_name` fijo ni puerto publicado fijo (el worker no expone puertos, así que no es problema).
+- **1 broker, 1 cola, N workers.** RabbitMQ reparte entre los consumidores ya conectados; no arranca procesos.
+- El worker **no guarda estado** (todo está en la cola y la BD) → escala por réplicas. Es el mismo concepto que sostiene Kubernetes.
+
+### Fase 2 en dos pasos — 26/11/2026 (actualizado 27/11/2026)
+1. **Importación real de artículos con RabbitMQ**: cola sencilla para crear productos desde Excel + worker service (`BackendMaster2.WorkerImportExcel`), evolucionando hacia el flujo completo endpoint → parseo en Modules → cola → worker.
+2. **Cola de pruebas y WorkerDummie**: otra cola con una topología de dos colas y un *worker dummy* (lento / con errores para probar tiempos, reintentos y fallos sin depender aún de ficheros complejos), además de la prueba de humo con 2 contenedores reales.
+
 ---
 
-## 🧭 Ruta de trabajo inmediata (actualizada 24/11/2026)
+## 🧭 Ruta de trabajo inmediata (actualizada 10/12/2026)
 
-1. ~~**Caché de la búsqueda inteligente**~~ **Descartado** (ver sección "Decisiones Arquitectónicas Tomadas").
-2. ~~**UI de Jerarquía de Categorías (`Categories.razor` + `CategoryForm.razor`)**~~ **Completado** (árbol desplegable de hasta 3 niveles en `Categories.razor`, alta con `parentId` y ruta informativa de solo lectura `parentPath` por QueryString en `CategoryForm.razor`, borrado en cascada controlado en backend).
-3. **`ProductForm` con selector en cascada para asignar productos a cualquier nivel** ⬅️ **SIGUIENTE**
-4. **Seed de relaciones N:M**: árbol de categorías de 3 niveles + tallas/stock/precios por variante + features coherentes + canales. *Bloqueado hasta completar el paso 3 (sembrar sobre un árbol a medias obliga a re-sembrar).*
-5. **Asincronía** (Fase 2.2: RabbitMQ + Workers + Excel).
+1. ~~**Caché de la búsqueda inteligente**~~ **Descartado**.
+2. ~~**UI de Jerarquía de Categorías (`Categories.razor` + `CategoryForm.razor`)**~~ **Completado**.
+3. ~~**`ProductForm` con selector en cascada para asignar productos a cualquier nivel**~~ **Completado**.
+4. ~~**Seed de relaciones N:M**~~ **Completado**.
+5. **Asincronía (Fase 2.2: RabbitMQ + Workers + Excel)** ⬅️ **EN CURSO**. Avances del 10/12/2026: validador FluentValidation (`ImportExcelRowsValidator`), plantilla Excel y DTOs (`ProductExcelRowDto` y `ProductExcelImportMessageDto` en `BackendMaster2.Modules.Dtos`), endpoint en `ProductsController` (`ImportExcelRows` devolviendo `202`), `IProductService.ImportExcelRowsAsync` + `ProductService` inyectando `IRabbitMqService`, y esqueleto inicial de `IRabbitMqService` y `RabbitMQService`. **Siguiente: implementar `RabbitMQService.ImportExcelQueueAsync` (conexión/canal/cola/publicación) y completar la página de carga en Blazor + consumidor del Worker / callback SignalR**.
 
 ---
 
@@ -95,6 +123,8 @@ ViewModel propio `CategoryNode` con `Level`, `IsExpanded`, `HasChildren` y `Chil
 - [ ] **Verificar `FindRefreshTokenByHashAsync`** *(detectado 24/11/2026)*: `ValidateRefreshTokenAsync` comprueba `storedToken.User?.IsActive != true`. Si el repositorio no hace `.Include(rt => rt.User)`, ese `?.` devuelve null y el refresh falla siempre **sin error claro**. Confirmar que el Include existe.
 - [ ] **Usings muertos en `AuthService`** *(detectado 24/11/2026)*: `Microsoft.EntityFrameworkCore` y `BackendMaster2.Modules.Data` sin uso visible. Eliminar si no son necesarios (refuerzan visualmente que Api toca persistencia).
 - [ ] **Comandos verificados en el README**: el "Arranque rápido" actual son pasos genéricos. Sustituir por los comandos reales (`dotnet ef database update`, ruta del seed, etc.) para que un entrevistador pueda ejecutarlo.
+- [ ] **Round-trip de imágenes en el front** *(detectado 24/11/2026)*: tras añadir el `Include(ProductImages)` en `GetByIdAsync`, el `Clear()` de `UpdateAsync` **borra** imágenes si el DTO viene vacío. Hoy la tabla `ProductImages` está vacía (sin riesgo), pero hay que hacer la pestaña/round-trip **antes** de que el Excel o un conector escriban imágenes.
+- [ ] **Limpieza y orden en `BackendMaster2.WorkerImportExcel`** *(detectado 27/11/2026)*: revisar si conviene quitar el `Worker` de plantilla registrado en `Program.cs` para no tener dos `BackgroundService` activos a la vez, y mover `QueueDeclareAsync` antes de `Task.Delay(Timeout.Infinite, stoppingToken)` en `RabbitConsumerService.cs`.
 
 ---
 
@@ -119,6 +149,8 @@ ViewModel propio `CategoryNode` con `Level`, `IsExpanded`, `HasChildren` y `Chil
 - [x] **Integración en `ProductService`**: patrón `Clear() + Add()` aplicado a `ProductImages` en `CreateAsync` y `UpdateAsync`.
 - [x] **Enriquecimiento de descripción con IA (Qwen)**: prompt con ruta jerárquica de categoría, diccionario de features, colores y precio "desde" (mínimo de variantes).
 - [x] **Regeneración condicional de embeddings** en `UpdateAsync` (solo si cambia la descripción o el vector es null).
+- [x] **Seed de enriquecimiento (`SeedEnrichController`)**: 11 categorías nuevas respetando el árbol existente (Camisetas, Sudaderas, Shorts, Chaquetas, Chalecos, Accesorios→Mochilas/Gorras/Guantes, Wearables→Relojes deportivos); `Citurones → Cinturones`; `SizeGroup`+`Size` "Única"; variantes con stock/precio/SKU por talla; features obligatorias heredadas; canales (1 DataSource + 0-2 Marketplaces).
+- [x] **Fix `CatalogProfile`**: añadido el mapa de escritura `SizeDto → Size` (faltaba; `CreateSizeAsync` lanzaba "Missing type map configuration"). Era el único mapa del perfil sin dirección de escritura.
 
 ### ✅ Completado (Frontend Blazor)
 
@@ -126,6 +158,7 @@ ViewModel propio `CategoryNode` con `Level`, `IsExpanded`, `HasChildren` y `Chil
 - [x] Maestros de catálogo: SizeGroup, Size, Category, Feature, DataSource, Marketplace.
 - [x] **`Categories.razor`**: tabla desplegable con árbol de hasta 3 niveles, ViewModel `CategoryNode`, sangrado CSS, expandir/colapsar y acciones (editar, eliminar, añadir hija).
 - [x] **`CategoryForm.razor`**: alta con `parentId` por QueryString y ruta del padre (`parentPath`) informativa de solo lectura. Jerarquía inmutable en edición.
+- [x] **`ProductForm.razor` con selector en cascada**: asignación a cualquier nivel (Nivel 1, 2 o 3) sin obligar a descender a hoja, sincronización en edición (`SyncCascadeFromCategoryId` + `FindNodeByCategoryId`), persistencia de `CategoryIds` y recarga de características obligatorias acumulativas.
 - [x] `ProductForm.razor`: DTOs aplanados, Colores, Variantes, Canales (propiedad puente).
 - [x] Pestaña de Características: renderizado dinámico por `DataType`.
 - [x] Select de Categoría única con propiedad puente (`SelectedCategoryId`).
@@ -143,36 +176,31 @@ ViewModel propio `CategoryNode` con `Level`, `IsExpanded`, `HasChildren` y `Chil
 - [ ] ~~Guarda anti-bucle explícita en `UpdateCategoryAsync`~~.
   Motivo: innecesaria mientras `ParentId` sea inmutable en edición. Reactivar si algún día se permite reparentar.
 
-### ⏳ UI de Jerarquía de Categorías — pieza restante
+### ✅ Seed de relaciones N:M (completado 24/11/2026)
 
-*El maestro (`Categories.razor` + `CategoryForm.razor`) y las guardas de backend están cerrados. Solo queda el lado producto.*
+*Reglas acordadas en sesión y aplicadas en `SeedEnrichController`:*
 
-- [ ] **`ProductForm`**: selector en cascada para asignar productos a **cualquier nivel** de la jerarquía (no solo hojas). Debe poder parar en cualquier nivel, no forzar el descenso hasta la hoja.
-- [ ] Al cambiar la categoría, la auto-carga de obligatorias debe seguir funcionando con la herencia acumulativa (el endpoint ya devuelve la unión con ancestros).
-
-### ⏳ Seed de relaciones N:M (bloqueado por el paso anterior)
-
-*Reglas ya acordadas en sesión, pendientes de implementar:*
-
-- [ ] **Árbol de categorías de 3 niveles**: raíces existentes (Ropa, Calzado, Deportes, Electrónica, Hogar) + familias + hojas coherentes con las plantillas de producto.
-- [ ] **Idempotencia**: producto que ya tiene tallas asignadas → skip completo (protege los productos editados a mano).
-- [ ] **Detección de plantilla** por `Name`; si no casa con ninguna → skip + contador, sin inventar.
-- [ ] **Tallas**: subconjunto contiguo realista del grupo correcto (EU para calzado, INT para ropa). Accesorios sin talla (Mochila, Gorra, Reloj) → `SizeGroup` nuevo **"Única"**.
-- [ ] **SKU de variante**: `{SkuPadre}-{NombreTalla}` (corrige el desalineamiento detectado en los datos actuales).
-- [ ] **Precio**: ~50% de productos con precio plano en todas las tallas, ~50% con variación ±10% sobre el precio base.
-- [ ] **Stock de variante**: 0-50, con ~15% de tallas a 0 para poder probar `MinStock`.
-- [ ] **Features coherentes**: List → `FeatureOptionId` aleatorio pero con sentido (Zapatillas→Cuero/Poliéster, Abrigos→Lana, Calcetines→Algodón). Cubrir todas las obligatorias de la rama o el update será rechazado con 400.
-- [ ] **Canales**: exactamente **1 DataSource** (regla de origen único) + 0-2 Marketplaces. `ExternalCode = SKU`, `LastSyncedAt = null` (aún no sincronizado).
-- [ ] ⚠️ **Mapeo completo obligatorio**: `UpdateAsync` hace `Clear() + Add()` de todas las colecciones. El seed debe reconstruir el `ProductDto` con colores, imágenes, canales y features existentes o los borrará sin querer.
-- [ ] **Contadores nuevos** en `SeedResultDto`: `ProductSizesCreated`, `ProductCategoriesAssigned`, `ProductFeaturesAssigned`, `ProductsEnriched`, `ProductsSkipped`.
+- [x] **Árbol de categorías de 3 niveles**: raíces existentes (Ropa, Calzado, Deportes, Electrónica, Hogar) + familias + hojas coherentes con las plantillas de producto.
+- [x] **Idempotencia**: producto que ya tiene tallas asignadas → skip completo (protege los productos editados a mano).
+- [x] **Detección de plantilla** por `Name`; si no casa con ninguna → skip + contador, sin inventar.
+- [x] **Tallas**: subconjunto contiguo realista del grupo correcto (EU para calzado, INT para ropa). Accesorios sin talla (Mochila, Gorra, Reloj) → `SizeGroup` nuevo **"Única"**.
+- [x] **SKU de variante**: `{SkuPadre}-{NombreTalla}` (corrige el desalineamiento detectado en los datos actuales).
+- [x] **Precio**: ~50% de productos con precio plano en todas las tallas, ~50% con variación ±10% sobre el precio base.
+- [x] **Stock de variante**: 0-50, con ~15% de tallas a 0 para poder probar `MinStock`.
+- [x] **Features coherentes**: List → `FeatureOptionId` aleatorio pero con sentido (Zapatillas→Cuero/Poliéster, Abrigos→Lana, Calcetines→Algodón). Cubrir todas las obligatorias de la rama o el update será rechazado con 400.
+- [x] **Canales**: exactamente **1 DataSource** (regla de origen único) + 0-2 Marketplaces. `ExternalCode = SKU`, `LastSyncedAt = null` (aún no sincronizado).
+- [x] ⚠️ **Mapeo completo obligatorio**: `UpdateAsync` hace `Clear() + Add()` de todas las colecciones. El seed reconstruye el `ProductDto` con colores, imágenes, canales y features existentes (lectura vía `GetByIdAsync`, proyección completa).
+- [x] **Contadores nuevos** en `SeedEnrichResultDto`: `ProductsCreated`, `ProductsEnriched`, `ProductsSkippedProtected`, `ProductsSkippedWithSizes`, `ProductsSkippedNoTemplate`, `ProductSizesCreated`, `ProductFeaturesCreated`, `ProductChannelsCreated`, `CategoriesCreated/Reused/Renamed`, `Warnings`.
+- [x] **Protección de datos medidos**: `ABR-LAN-021` y `CAL-ACT-0026` en lista negra + skip por tallas. Categorías asignadas a mano después (Abrigos clásicos / Calcetines).
 
 ### ⏳ Imágenes: Backend (DTOs y mapeo)
 
-- [ ] **`ProductImageDto`** en `BackendMaster2.Modules/Dtos/` (misma estructura que la entidad).
+- [x] **`ProductImageDto`** en `BackendMaster2.Modules/Dtos/` (misma estructura que la entidad). *(Verificado en repo: ya existía.)*
 - [ ] **`ProductImageDto`** en `BackendMaster2.Web/Models/Dtos/` (para el cliente Blazor).
-- [ ] **Propiedad `ProductImages`** en `ProductDto` y `ProductDetailDto` (backend y frontend).
-- [ ] **Mapeo AutoMapper plano** en `CatalogProfile`: `CreateMap<ProductImage, ProductImageDto>()` y reverso con `.ForMember(dest => dest.Product, opt => opt.Ignore())`.
-- [ ] **Mapeo manual en `ProductService`** para `Product → ProductDto` (filosofía híbrida: las colecciones anidadas se mapean a mano).
+- [x] **Propiedad `ProductImages`** en `ProductDto` y `ProductDetailDto` (backend). *(Verificado en repo.)*
+- [x] **Mapeo AutoMapper plano** en `CatalogProfile`: `CreateMap<ProductImage, ProductImageDto>()` y reverso con `.ForMember(dest => dest.Product, opt => opt.Ignore())`. *(Verificado en repo.)*
+- [x] **Mapeo manual en `ProductService`** para `Product → ProductDto` (filosofía híbrida: las colecciones anidadas se mapean a mano). *(Verificado en repo.)*
+- [x] **Proyección de imágenes en el detalle** (`GetProductDetailByIdAsync`) e `Include(ProductImages)` en `GetByIdAsync`. *(Añadido 24/11/2026; ver pendiente de round-trip.)*
 
 ### ⏳ Refactor de Dominio: Precio y Stock a nivel de Variante (SKU)
 
@@ -187,7 +215,7 @@ ViewModel propio `CategoryNode` con `Level`, `IsExpanded`, `HasChildren` y `Chil
 
 ### ⏳ Imágenes: Frontend (aplazado al bloque de desarrollo asíncrono)
 
-- [ ] Pestaña de Imágenes en `ProductForm.razor`: listado ordenado, marcado de principal, subida/URL.
+- [ ] Pestaña de Imágenes en `ProductForm.razor`: listado ordenado, marcado de principal, subida/URL + **round-trip** (ver pendiente técnico).
 - [ ] Integración futura con MinIO/S3 (cuando se levante el contenedor).
 
 ### ⏳ Otros pendientes de Front
@@ -203,7 +231,7 @@ ViewModel propio `CategoryNode` con `Level`, `IsExpanded`, `HasChildren` y `Chil
 - [x] Endpoint IA para mejorar descripción + Modal + Toast.
 - [x] SignalR para notificaciones de tareas asíncronas.
 
-### Fase 2.1: Caché Distribuida (Redis) ⬅️ **EN PROGRESO (validación final)**
+### Fase 2.1: Caché Distribuida (Redis) ✅ CERRADA
 
 *Objetivo: aliviar la carga de BBDD en el `ProductForm` (hoy hace 6-7 llamadas de maestros al abrir).*
 
@@ -211,21 +239,32 @@ ViewModel propio `CategoryNode` con `Level`, `IsExpanded`, `HasChildren` y `Chil
 - [x] **Alcance de caché**: maestros del catálogo + DataSources/Marketplaces + lista base de productos (`maestros:products:actives|all`).
 - [x] **Invalidación específica**: al crear/editar/borrar un maestro, borrar solo sus claves (`actives` y `all`).
 - [x] **Refactor**: lógica de caché centralizada en `ICacheService`/`CacheService` (Modules), consumida por inyección.
-- [x] **Validación final en runtime** del refactor `ICacheService` (comprobar claves en Redis Insight). *Único item que impide cerrar la fase.*
+- [x] **Validación final en runtime** del refactor `ICacheService` (comprobar claves en Redis Insight).
 - [x] ~~**Caché de Búsquedas Híbridas (IA + pgvector)**~~ **Descartado** (ver Decisiones Arquitectónicas).
 - [ ] **Utilidades adicionales de Redis** (a valorar según tiempo):
   - [ ] **Rate Limiting** en la API (contador por usuario/token con `INCR` + `EXPIRE`).
   - [ ] **Distributed Locks** para el Worker de RabbitMQ (evitar procesamiento duplicado de mensajes).
   - [ ] **Backend de Hangfire** (más rápido que PostgreSQL para estado de jobs).
 
-### Fase 2.2: Procesamiento Asíncrono Básico (RabbitMQ + Workers)
+### Fase 2.2: Procesamiento Asíncrono Básico (RabbitMQ + Workers) ⬅️ EN CURSO
 
 *Caso de uso real: importación masiva de Excel. Sin dependencias externas.*
+*Mapa de ruta en dos pasos: (1) importación real desde Excel con cola sencilla y worker service, (2) cola adicional con topología de dos colas + WorkerDummie (tiempos, errores, reintentos) + prueba de humo.*
 
-- [ ] **Levantar contenedor RabbitMQ** en `docker-compose`.
-- [ ] **Contrato del mensaje**: decidir si viaja el Excel en bruto (base64) o ya parseado a DTOs (impacta tamaño de mensaje y acoplamiento).
-- [ ] **Endpoint de importación** (API delgada): recibe Excel, lo encola, devuelve `202 Accepted`.
-- [ ] **Background Worker**: proyecto independiente o integrado, que lea de `excel_import_queue`, procese fila a fila, guarde productos y notifique por SignalR.
+- [x] **Decisión: contrato del mensaje = DTOs ya parseados** (`ProductExcelRowDto` y `ProductExcelImportMessageDto` en `BackendMaster2.Modules.Dtos`).
+- [x] **Decisión: broker y worker dockerizados**; worker = proyecto independiente.
+- [x] **Decisión: granularidad = un Excel por mensaje**; paralelismo cargando varios ficheros.
+- [x] **Decisión: topología** = exchange por defecto + colas de trabajo/espera/fallidos (incluyendo aproximación inicial de una cola para importación Excel y segunda cola con topología de dos colas para pruebas con worker dummy).
+- [x] **Decisión: worker Modelo A** (`BackendMaster2.WorkerImportExcel` referencia Modules+Shared) y paralelización por instancias (`--scale`, prefetch=1).
+- [x] **Decisión: servicio genérico `IRabbitMqService` / `RabbitMQService`** en `Modules` para centralizar llamadas a RabbitMQ (importación Excel + futuro worker dummy).
+- [x] **Proyecto `BackendMaster2.WorkerImportExcel` creado en la solución** con `Dockerfile`, `RabbitMqSettings`, `appsettings.json`, `Program.cs` y `RabbitConsumerService.cs` (avances del 27/11/2026).
+- [x] **Levantar contenedor RabbitMQ** en `docker-compose` (con management UI).
+- [x] **Avances endpoint, validación y servicio (10/12/2026)**: plantilla Excel, `ProductExcelRowDto`, `ProductExcelImportMessageDto`, `ImportExcelRowsValidator`, `ProductsController.ImportExcelRows` (`202`), `IProductService.ImportExcelRowsAsync` + `ProductService` con `IRabbitMqService`, e interfaz/esqueleto `IRabbitMqService` y `RabbitMQService`.
+- [ ] **Implementar `RabbitMQService.ImportExcelQueueAsync`** (conexión/canal, declaración de cola, serialización y envío a `excel_import_queue`) y **ajuste inicial de `BackendMaster2.WorkerImportExcel`** (`Program.cs` y `QueueDeclareAsync` antes del bloqueo en `ExecuteAsync`). ⬅️ **SIGUIENTE**
+- [ ] **Página de carga de Excel en Blazor** (lectura/parseo de `.xlsx` en front a `List<ProductExcelRowDto>`, llamada a la API con `SRConnectionId` y recepción vía SignalR).
+- [ ] **Consumidor y lógica de importación en el Worker**: conexión, ack/nack, reenvío a cola de espera, idempotencia por SKU y llamada al endpoint interno de notificación para SignalR.
+- [ ] **Cola de pruebas + WorkerDummie**: topología de dos colas y worker dummy con retrasos/errores para probar tiempos, reintentos y fallos.
+- [ ] **Prueba de humo con 2 contenedores reales**: worker contenerizado + dos importaciones simultáneas sin pisarse.
 - [ ] **Patrón Strategy (Preparación)**: interfaces `IMarketplaceSyncService` e `IDataSourceSyncService` para fases posteriores sin tocar el core.
 - [ ] **Distributed Locks con Redis** (opcional): proteger el worker contra reprocesamiento de mensajes.
 
@@ -396,3 +435,4 @@ Coste: medio (namespaces, DI en `Program.cs`, controller).
 - [ ] UCP (Universal Commerce Protocol) como micro-proyecto de comercio agéntico.
 - [x] **Filosofía de mapeo consolidada**: AutoMapper solo para planos (1 a 1); complejos a mano. *(Ya es principio permanente #5.)*
 - [ ] **Evolución del modelo a Variantes (SKU)**: mover `Stock` y `Price` de `Product` a una entidad `ProductVariant` (Producto + Talla + Color). El stock del producto padre se calcularía como suma de stocks de variantes. *(Aportación de Germán)*.
+- [ ] **Kubernetes como extensión post-Bloque 4** *(anotado 26/11/2026)*: cluster local (kind/k3d o el de Docker Desktop), reutilizando las imágenes del Bloque 4 traducidas a Deployments + Services; `--scale` → `replicas`. Junto a Power Platform y UCP. No antes de terminar Bloque 2 y Bloque 4. El proyecto ya cumple los requisitos (worker sin estado, config externalizada, contenedores).

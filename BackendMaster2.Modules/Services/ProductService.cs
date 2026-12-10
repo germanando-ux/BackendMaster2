@@ -21,10 +21,12 @@ namespace BackendMaster2.Modules.Services
         private readonly IAiService _aiService;
         private readonly INotificationService _notificationService;
         private readonly ICatalogService _catalogService;
-        private readonly ICacheService _cacheService;   
+        private readonly ICacheService _cacheService;
+        private readonly IRabbitMqService _rabbitMqService;
 
         // Depende del CONTRATO, no de la clase: el repositorio real lo inyecta el DI.
-        public ProductService(IProductRepository productRepository, IMapper mapper, IAiService aiService, INotificationService notificationService, ICatalogService catalogService, ICacheService cacheService)
+        public ProductService(IProductRepository productRepository, IMapper mapper, IAiService aiService, INotificationService notificationService, ICatalogService catalogService, 
+                            ICacheService cacheService, IRabbitMqService rabbitMqService)
         {
             _productRepository = productRepository;
             _mapper = mapper;
@@ -32,6 +34,7 @@ namespace BackendMaster2.Modules.Services
             _notificationService = notificationService;
             _catalogService = catalogService;
             _cacheService = cacheService;
+            _rabbitMqService = rabbitMqService;
         }
 
         /// <summary>
@@ -414,6 +417,22 @@ namespace BackendMaster2.Modules.Services
             await _notificationService.NotifyClientAsync(dto.SRConnectionId,"OnTaskCompleted",enrichedDescription,cancellationToken);
         }
 
+        public async Task<ProductExcelImportMessageDto> ImportExcelRowsAsync(string srConnectionId,string fileName, List<ProductExcelRowDto> products, CancellationToken cancellationToken = default)
+        {
+            var message = new ProductExcelImportMessageDto
+            {
+                ImportId = Guid.NewGuid(),
+                SRConnectionId = srConnectionId,
+                FileName = fileName,
+                RequestedAtUtc = DateTime.UtcNow,
+                Rows = products
+            };
+
+            await _rabbitMqService.ImportExcelQueueAsync(message, cancellationToken);
+
+            return message;
+        }
+
         /// <summary>
         /// LLama al servicio de chat de IA para traducir la consulta del usuario a un JSON con la intención de búsqueda de producto.
         /// Convierte en vectores la consulta de texto y la de color
@@ -504,5 +523,7 @@ namespace BackendMaster2.Modules.Services
             4. Devuelve ÚNICAMENTE el texto enriquecido, sin introducciones, sin comillas y sin comentarios adicionales.
             """;
         }
+
+    
     }
 }

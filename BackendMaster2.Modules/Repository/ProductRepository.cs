@@ -167,6 +167,7 @@ namespace BackendMaster2.Modules.Repository
             .Include(p => p.ProductFeatures)
             .ThenInclude(pf => pf.Feature)
             .ThenInclude(f => f.FeatureOptions)
+            .Include(p => p.ProductImages)   
             .FirstOrDefaultAsync(p => p.Id == id);
         }
 
@@ -242,6 +243,20 @@ namespace BackendMaster2.Modules.Repository
                         FeatureOptionId = pf.FeatureOptionId,
                         ChannelId = pf.ChannelId
 
+                    }).ToList(),
+
+                    ProductImages = p.ProductImages.Select(img => new ProductImageDto
+                    {
+                        Id = img.Id,
+                        ProductId = img.ProductId,
+                        StorageKey = img.StorageKey,
+                        Url = img.Url,
+                        AltText = img.AltText,
+                        Order = img.Order,
+                        IsPrimary = img.IsPrimary,
+                        Source = img.Source,
+                        ExternalId = img.ExternalId,
+                        CreatedAt = img.CreatedAt
                     }).ToList()
                 })
                 .FirstOrDefaultAsync();

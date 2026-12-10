@@ -19,8 +19,12 @@ public class CatalogProfile : Profile
             .ForMember(dest => dest.CategoryFeatures, opt => opt.Ignore());
 
         CreateMap<SizeGroup, SizeGroupDto>().ReverseMap();
+
         CreateMap<Size, SizeDto>()
-            .ForMember(dest => dest.SizeGroupName, opt => opt.MapFrom(src => src.SizeGroup.Name));
+        .ForMember(dest => dest.SizeGroupName, opt => opt.MapFrom(src => src.SizeGroup.Name));
+        
+        CreateMap<SizeDto, Size>()
+            .ForMember(dest => dest.SizeGroup, opt => opt.Ignore());
 
         CreateMap<ProductSize, ProductSizeDto>().ReverseMap();
         CreateMap<ProductDataSource, ProductDataSourceDto>().ReverseMap();

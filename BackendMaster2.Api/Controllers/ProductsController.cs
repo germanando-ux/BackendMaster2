@@ -16,13 +16,15 @@ public class ProductsController : ControllerBase
     private readonly IProductService _productService;
     private readonly CreateProductValidator _createValidator;
     private readonly UpdateProductValidator _updateValidator;
+    private readonly ImportExcelRowsValidator _importExcelValidator;    
 
     // El controller solo conoce el CONTRATO del service.
-    public ProductsController(IProductService productService, CreateProductValidator createValidator, UpdateProductValidator updateValidator)
+    public ProductsController(IProductService productService, CreateProductValidator createValidator, UpdateProductValidator updateValidator, ImportExcelRowsValidator importExcelValidator )
     {
         _productService = productService;
         _createValidator = createValidator;
         _updateValidator = updateValidator;
+        _importExcelValidator = importExcelValidator;
     }
     [Authorize]
     [HttpGet("GetAllProducts")]
@@ -46,6 +48,19 @@ public class ProductsController : ControllerBase
 
         var created = await _productService.CreateAsync(product);
         return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
+    }
+
+
+    [Authorize]
+    [HttpPost]
+    public async Task<ActionResult<ProductDto>> ImportExcelRows(string SRConnectionId, string FileName, List<ProductExcelRowDto> products, CancellationToken cancellationToken)
+    {
+        await _importExcelValidator.ValidateAndThrowAsync(products);
+
+        var created = await _productService.ImportExcelRowsAsync(SRConnectionId, FileName, products, cancellationToken);
+
+        return StatusCode(202, "\"Description enrichment process started\"");
+        
     }
 
     [Authorize]

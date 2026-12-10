@@ -28,5 +28,15 @@ namespace BackendMaster2.Modules.Interfaces
         /// <returns></returns>
         Task ProcessEnrichDescriptionAsync(EnrichDescriptionRequestDto dto, CancellationToken cancellationToken = default);
         Task<IEnumerable<ProductSearchHybridDto>> GetAllProductsHybridSearchAsync(string query, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Lanza un proceso de alta de productos en un worker en una cola a partir de datos de una excell que ya llega en parseada en un dto de front
+        /// </summary>
+        /// <param name="srConnectionId"></param>
+        /// <param name="fileName"></param>
+        /// <param name="products"></param>
+        /// <param name="cancellationToken"></param>
+        /// <returns></returns>
+        Task<ProductExcelImportMessageDto> ImportExcelRowsAsync(string srConnectionId,string fileName, List<ProductExcelRowDto> products, CancellationToken cancellationToken = default);
     }
 }

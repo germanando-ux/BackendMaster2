@@ -28,6 +28,13 @@ public interface ICatalogRepository
     /// <returns></returns>
     Task<IEnumerable<CategoryFeaturesDto>> GetMandatoryFeatures(Guid id);
 
+    /// <summary>
+    /// Obtiene las categorías padre por medio de la navegación de category y las convierte en una lista
+    /// </summary>
+    /// <param name="categoryId"></param>
+    /// <returns></returns>
+    Task<List<Category>> GetCategoryHierarchyAsync(Guid categoryId);
+
     // ----- SIZE GROUPS -----
     Task<IEnumerable<SizeGroup>> GetAllSizeGroupsAsync(BaseQueryDto query);
     Task<SizeGroup?> GetSizeGroupByIdAsync(Guid id);

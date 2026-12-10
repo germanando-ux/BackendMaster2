@@ -186,7 +186,7 @@ public class CatalogRepository : ICatalogRepository
     /// </summary>
     /// <param name="categoryId"></param>
     /// <returns></returns>
-    private async Task<List<Category>> GetCategoryHierarchyAsync(Guid categoryId)
+    public async Task<List<Category>> GetCategoryHierarchyAsync(Guid categoryId)
     {
         // Una sola consulta con 2 LEFT JOINs para traer categoría, padre y abuelo
         var category = await _context.Categories
