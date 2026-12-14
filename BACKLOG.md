@@ -83,8 +83,8 @@ Exchange por defecto → `excel_import_queue` (durable, mensajes persistentes) �
 - **Propio `Program.cs`** (composition root). El registro de DI se duplica con Api → se extraerá un `AddModulesServices()` a Modules para que ambos lo llamen *(a decidir cuando toque)*.
 - **Otra solución**: solo sería viable con Modelo B (cliente HTTP + DTOs espejo). Con Modelo A, misma solución por comodidad.
 
-### Servicio genérico de RabbitMQ (`IRabbitMqService` / `RabbitMQService`) — 10/12/2026
-Para evitar atomizar el proyecto con publicadores separados por cola/caso de uso, las llamadas a RabbitMQ se centralizan en `IRabbitMqService` / `RabbitMQService` (`BackendMaster2.Modules`), concentrando ahí el envío de importación de Excel (`ImportExcelQueueAsync`) y, más adelante, las llamadas asociadas al *worker dummy*.
+### Servicio genérico de RabbitMQ (`IRabbitMqService` / `RabbitMQService`) — 10/12/2026 (actualizado 14/12/2026)
+Para evitar atomizar el proyecto con publicadores separados por cola/caso de uso, las llamadas a RabbitMQ se centralizan en `IRabbitMqService` / `RabbitMQService` (`BackendMaster2.Modules`), registrado como `Singleton` en `Api` con `RabbitMqSettings` limitado a los datos de conexión (`HostName`, `Port`, `UserName`, `Password`) y conexión compartida lazy mediante `SemaphoreSlim`. Concentra `ImportExcelQueueAsync` (cola `durable: true`, mensaje con `DeliveryModes.Persistent`) y, más adelante, las llamadas asociadas al *worker dummy*.
 
 ### Paralelización — 26/11/2026
 **No está en el código, está en cuántas instancias se ejecutan.** `docker compose up --scale worker-import-excel=N`.
@@ -99,13 +99,13 @@ Para evitar atomizar el proyecto con publicadores separados por cola/caso de uso
 
 ---
 
-## 🧭 Ruta de trabajo inmediata (actualizada 10/12/2026)
+## 🧭 Ruta de trabajo inmediata (actualizada 14/12/2026)
 
 1. ~~**Caché de la búsqueda inteligente**~~ **Descartado**.
 2. ~~**UI de Jerarquía de Categorías (`Categories.razor` + `CategoryForm.razor`)**~~ **Completado**.
 3. ~~**`ProductForm` con selector en cascada para asignar productos a cualquier nivel**~~ **Completado**.
 4. ~~**Seed de relaciones N:M**~~ **Completado**.
-5. **Asincronía (Fase 2.2: RabbitMQ + Workers + Excel)** ⬅️ **EN CURSO**. Avances del 10/12/2026: validador FluentValidation (`ImportExcelRowsValidator`), plantilla Excel y DTOs (`ProductExcelRowDto` y `ProductExcelImportMessageDto` en `BackendMaster2.Modules.Dtos`), endpoint en `ProductsController` (`ImportExcelRows` devolviendo `202`), `IProductService.ImportExcelRowsAsync` + `ProductService` inyectando `IRabbitMqService`, y esqueleto inicial de `IRabbitMqService` y `RabbitMQService`. **Siguiente: implementar `RabbitMQService.ImportExcelQueueAsync` (conexión/canal/cola/publicación) y completar la página de carga en Blazor + consumidor del Worker / callback SignalR**.
+5. **Asincronía (Fase 2.2: RabbitMQ + Workers + Excel)** ⬅️ **EN CURSO**. Avances del 14/12/2026: `RabbitMqSettings` limpio (solo datos de conexión) y registrado en `Api`, sección `RabbitMq` en `appsettings.Development.json`, conexión compartida con `SemaphoreSlim` e `ImportExcelQueueAsync` implementados en `RabbitMQService`, y acuerdos de diseño para el consumidor (`prefetch = 1`, `autoAck: false`, `IServiceScopeFactory` por mensaje y separación de errores por fila frente a `BasicNackAsync` en fallo técnico general). **Siguiente: enganchar el receptor en `RabbitConsumerService.cs` (`AsyncEventingBasicConsumer` + `BasicConsumeAsync`) y completar la página de carga en Blazor / callback SignalR**.
 
 ---
 
@@ -260,9 +260,10 @@ Para evitar atomizar el proyecto con publicadores separados por cola/caso de uso
 - [x] **Proyecto `BackendMaster2.WorkerImportExcel` creado en la solución** con `Dockerfile`, `RabbitMqSettings`, `appsettings.json`, `Program.cs` y `RabbitConsumerService.cs` (avances del 27/11/2026).
 - [x] **Levantar contenedor RabbitMQ** en `docker-compose` (con management UI).
 - [x] **Avances endpoint, validación y servicio (10/12/2026)**: plantilla Excel, `ProductExcelRowDto`, `ProductExcelImportMessageDto`, `ImportExcelRowsValidator`, `ProductsController.ImportExcelRows` (`202`), `IProductService.ImportExcelRowsAsync` + `ProductService` con `IRabbitMqService`, e interfaz/esqueleto `IRabbitMqService` y `RabbitMQService`.
-- [ ] **Implementar `RabbitMQService.ImportExcelQueueAsync`** (conexión/canal, declaración de cola, serialización y envío a `excel_import_queue`) y **ajuste inicial de `BackendMaster2.WorkerImportExcel`** (`Program.cs` y `QueueDeclareAsync` antes del bloqueo en `ExecuteAsync`). ⬅️ **SIGUIENTE**
+- [x] **Productor RabbitMQ implementado (14/12/2026)**: `RabbitMqSettings` limpio (solo datos de conexión) y registrado en `Api`, sección `RabbitMq` en `appsettings.Development.json`, conexión compartida con `SemaphoreSlim` e `ImportExcelQueueAsync` implementados en `RabbitMQService` (`durable: true`, `DeliveryModes.Persistent`).
+- [x] **Criterios de consumo acordados en `RabbitConsumerService` (14/12/2026)**: `prefetch = 1`, confirmación manual (`autoAck: false`), `IServiceScopeFactory` por mensaje y separación de errores por fila (resumen SignalR) frente a fallo técnico general (`BasicNackAsync`).
+- [ ] **Enganchar consumo y lógica de importación en el Worker**: receptor (`AsyncEventingBasicConsumer` + `BasicConsumeAsync`), ack/nack, reenvío a cola de espera, idempotencia por SKU y llamada al endpoint interno de notificación para SignalR. ⬅️ **SIGUIENTE**
 - [ ] **Página de carga de Excel en Blazor** (lectura/parseo de `.xlsx` en front a `List<ProductExcelRowDto>`, llamada a la API con `SRConnectionId` y recepción vía SignalR).
-- [ ] **Consumidor y lógica de importación en el Worker**: conexión, ack/nack, reenvío a cola de espera, idempotencia por SKU y llamada al endpoint interno de notificación para SignalR.
 - [ ] **Cola de pruebas + WorkerDummie**: topología de dos colas y worker dummy con retrasos/errores para probar tiempos, reintentos y fallos.
 - [ ] **Prueba de humo con 2 contenedores reales**: worker contenerizado + dos importaciones simultáneas sin pisarse.
 - [ ] **Patrón Strategy (Preparación)**: interfaces `IMarketplaceSyncService` e `IDataSourceSyncService` para fases posteriores sin tocar el core.
