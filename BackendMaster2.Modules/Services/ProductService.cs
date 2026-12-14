@@ -417,6 +417,14 @@ namespace BackendMaster2.Modules.Services
             await _notificationService.NotifyClientAsync(dto.SRConnectionId,"OnTaskCompleted",enrichedDescription,cancellationToken);
         }
 
+        /// <summary>
+        /// Rellena el DTO ProductExcelImportMessageDto con la información de la importación y lo envía al servicio de cola de RabbitMQ para su procesamiento asíncrono.
+        /// </summary>
+        /// <param name="srConnectionId"></param>
+        /// <param name="fileName"></param>
+        /// <param name="products"></param>
+        /// <param name="cancellationToken"></param>
+        /// <returns></returns>
         public async Task<ProductExcelImportMessageDto> ImportExcelRowsAsync(string srConnectionId,string fileName, List<ProductExcelRowDto> products, CancellationToken cancellationToken = default)
         {
             var message = new ProductExcelImportMessageDto

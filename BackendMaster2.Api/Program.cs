@@ -7,6 +7,7 @@ using BackendMaster2.Api.Interface;
 using BackendMaster2.Modules.Auth.Data;
 using BackendMaster2.Modules.Auth.Interface;
 using BackendMaster2.Modules.Data;
+using BackendMaster2.Modules.Infraestructure.Settings;
 using BackendMaster2.Modules.Interfaces;
 using BackendMaster2.Modules.Mappings;
 using BackendMaster2.Modules.Repository;
@@ -15,16 +16,16 @@ using FluentValidation;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.SemanticKernel;
+using Microsoft.SemanticKernel.Embeddings;
 using Microsoft.SemanticKernel.Services;
 using Scalar.AspNetCore;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
-using Microsoft.SemanticKernel.Embeddings;
-using Microsoft.Extensions.DependencyInjection;
 
 
 
@@ -68,6 +69,13 @@ namespace BackendMaster2.Api
             builder.Services.AddScoped<ICacheService, CacheService>();
             //registro de servicios de notificación SignalR
             builder.Services.AddScoped<INotificationService, SignalRNotificationService>();
+
+            // Configuración de RabbitMQ
+            builder.Services.Configure<RabbitMqSettings>(
+                builder.Configuration.GetSection(RabbitMqSettings.SectionName));
+
+            //registro de servicios de RabbitMQ
+            builder.Services.AddSingleton<IRabbitMqService, RabbitMQService>();
 
 
             builder.Services.AddAutoMapper(cfg => cfg.AddMaps(typeof(CatalogProfile).Assembly));
