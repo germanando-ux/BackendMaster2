@@ -115,6 +115,5 @@ public class ImportExcelRowsValidator : AbstractValidator<List<ProductExcelRowDt
         return true;
     }
 }
-}       
 
 
