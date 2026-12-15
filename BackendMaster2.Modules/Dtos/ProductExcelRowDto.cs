@@ -16,10 +16,7 @@ public sealed record ProductExcelRowDto
     public string Size { get; init; } = string.Empty;
     public decimal Price { get; init; }
     public int Stock { get; init; }
-    public List<string> Colors { get; init; } = [];
+    public string? Colors { get; init; }
     public string? ImageUrl { get; init; }
-    public Dictionary<string, string> Features { get; init; } = [];
-    public string SRConnectionId { get; init; } = string.Empty;
-
-
+    public string? Features { get; init; }
 }
